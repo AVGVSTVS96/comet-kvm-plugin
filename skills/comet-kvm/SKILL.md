@@ -1,6 +1,6 @@
 ---
 name: comet-kvm
-description: Operate another computer through a configured GL.iNet Comet KVM. Use for remote setup, repair, BIOS/UEFI, boot menus, installers, and desktop work requiring display, keyboard, mouse, or physical power controls.
+description: "Work on another computer through its own screen, keyboard, mouse and power button, via a GL.iNet Comet KVM. Use when a machine with a Comet attached can't be reached or used over the network (hung, asleep, off, booting, stuck at a login or unlock screen), or when the work needs its display: firmware, installers, desktop apps."
 ---
 
 # Operating through Comet
