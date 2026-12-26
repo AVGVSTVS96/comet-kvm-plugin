@@ -28,6 +28,7 @@ class FakeComet:
         self.atx_posts = 0
         self.drop_atx = False
         self.mouse_output = "usb"
+        self.stream = None
         self.frame = io.BytesIO()
         Image.new("RGB", (800, 400), "navy").save(self.frame, format="JPEG")
 
@@ -41,6 +42,7 @@ class FakeComet:
         app.router.add_post("/api/auth/logout", self.check)
         app.router.add_get("/api/ws", self.ws)
         app.router.add_get("/api/streamer/snapshot", self.snapshot)
+        app.router.add_get("/api/media/ws", self.media)
         app.router.add_get("/api/atx", self.atx_state)
         app.router.add_post("/api/atx/click", self.atx_click)
         app.router.add_get("/api/hid", self.hid)
@@ -73,6 +75,11 @@ class FakeComet:
 
     async def snapshot(self, request):
         return web.Response(body=self.frame.getvalue(), content_type="image/jpeg")
+
+    async def media(self, request):
+        if self.stream is None:
+            raise web.HTTPNotFound()
+        return await self.stream(request)
 
     async def atx_state(self, request):
         return ok(self.atx)
