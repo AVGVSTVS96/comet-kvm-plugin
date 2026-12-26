@@ -3,10 +3,11 @@
 import asyncio
 import json
 import os
+import re
 import ssl
 from pathlib import Path
-from urllib.parse import urlsplit
 
+from aiohttp.helpers import is_ip_address
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -15,12 +16,13 @@ from pydantic import (
     ValidationError,
     model_validator,
 )
+from yarl import URL
 
 from . import CometError
 
 
 class Endpoint(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     url: str
     address: str | None = None
     username: str = "admin"
@@ -30,19 +32,30 @@ class Endpoint(BaseModel):
 
     @model_validator(mode="after")
     def validate_endpoint(self):
-        url = urlsplit(self.url)
-        if (
-            url.scheme not in {"https", "http"}
-            or not url.hostname
-            or url.username
-            or url.password
-            or url.query
-            or url.fragment
-            or url.path not in {"", "/"}
+        # Check the literal origin before yarl normalizes paths and empty queries.
+        if not self.url.isprintable() or not re.fullmatch(
+            r"https?://[^/?#@\s]+/?", self.url, re.IGNORECASE
         ):
             raise ValueError(
                 "url must be an HTTP(S) origin without credentials or a path"
             )
+        try:
+            origin = URL(self.url)
+            if not origin.raw_host or not origin.port:
+                raise ValueError
+        except ValueError:
+            raise ValueError("url must be a valid HTTP(S) origin") from None
+        if self.address is not None:
+            # aiohttp bypasses the resolver for numeric hosts, ignoring address.
+            if is_ip_address(origin.raw_host):
+                raise ValueError("address requires a DNS hostname in url")
+            try:
+                if not URL.build(host=self.address).raw_host:
+                    raise ValueError
+            except ValueError:
+                raise ValueError(
+                    "address must be a hostname or IP without a port"
+                ) from None
         if (self.password is None) == (self.password_command is None):
             raise ValueError("provide exactly one of password or password_command")
         self.url = self.url.rstrip("/")
@@ -74,12 +87,13 @@ class Endpoint(BaseModel):
 
 
 class Configuration(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     comets: dict[str, Endpoint]
 
 
 def load_config(path: str | None = None) -> Configuration:
-    path = path or os.environ.get("COMET_KVM_CONFIG", "~/.config/comet-kvm/config.json")
+    default = "~/.config/comet-kvm/config.json"
+    path = path or os.environ.get("COMET_KVM_CONFIG", default)
     try:
         return Configuration.model_validate(
             json.loads(Path(path).expanduser().read_text())
@@ -91,6 +105,14 @@ def load_config(path: str | None = None) -> Configuration:
             for e in error.errors(include_input=False, include_url=False)
         )
         raise RuntimeError(f"Invalid Comet configuration: {problems}") from None
+    except FileNotFoundError:
+        location = (
+            default if path == default else "the --config or COMET_KVM_CONFIG path"
+        )
+        raise RuntimeError(
+            f"No Comet configuration found at {location}. "
+            "Create it from config.example.json, then retry list_comets."
+        ) from None
     except (OSError, ValueError):
         raise RuntimeError(
             "Cannot load Comet configuration; check its path and config.example.json"

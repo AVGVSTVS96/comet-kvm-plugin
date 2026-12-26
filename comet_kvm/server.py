@@ -69,15 +69,25 @@ MODIFIERS = {
 }
 
 
-def build_server(config):
-    clients = {name: Comet(endpoint) for name, endpoint in config.comets.items()}
+def build_server(config=None, *, config_path=None):
+    clients = None
+
+    def configured():
+        # Allow discovery before setup. Once loaded, keep names bound to the
+        # same devices until restart, even if the config is edited mid-task.
+        nonlocal clients
+        if clients is None:
+            endpoints = (config or load_config(config_path)).comets
+            clients = {name: Comet(endpoint) for name, endpoint in endpoints.items()}
+        return clients
 
     @asynccontextmanager
     async def lifespan(_):
         try:
             yield
         finally:
-            await asyncio.gather(*(client.close() for client in clients.values()))
+            if clients:
+                await asyncio.gather(*(client.close() for client in clients.values()))
 
     mcp = FastMCP(
         "comet-kvm",
@@ -95,14 +105,15 @@ def build_server(config):
     )
 
     def target(comet):
-        if comet not in clients:
+        client = configured().get(comet)
+        if client is None:
             raise ValueError("Unknown Comet; use list_comets for configured names")
-        return clients[comet]
+        return client
 
     @mcp.tool(annotations=READ)
     def list_comets() -> list[str]:
         """List configured Comet names without connecting or exposing credentials."""
-        return list(clients)
+        return list(configured())
 
     @mcp.tool(annotations=READ)
     async def screenshot(
@@ -281,10 +292,17 @@ def main():
     )
     once.add_argument("--out", metavar="FILE", help="Write an image result here")
     args = parser.parse_args()
-    mcp = build_server(load_config(args.config))
+    mcp = build_server(config_path=args.config)
     if args.command is None:
         return mcp.run()
-    arguments = json.loads(args.arguments)
+    try:
+        arguments = json.loads(args.arguments)
+    except json.JSONDecodeError as error:
+        once.error(
+            f"Expected a JSON object at line {error.lineno}, column {error.colno}"
+        )
+    if not isinstance(arguments, dict):
+        once.error("Tool arguments must be a JSON object")
     if args.stdin:
         arguments[args.stdin] = sys.stdin.read().removesuffix("\n")
     sys.exit(asyncio.run(call(mcp, args.tool, arguments, args.out)))
