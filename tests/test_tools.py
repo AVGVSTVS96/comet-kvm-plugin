@@ -25,6 +25,7 @@ async def call(fake, tool, **arguments):
     "tool, arguments",
     [
         ("type_text", {"text": "café"}),
+        ("type_text", {"text": "test", "keymap": "../en-us"}),
         ("press_keys", {"keys": ["KeyA", "ControlLeft"]}),
         ("press_keys", {"keys": ["KeyA", "KeyA"]}),
         ("press_keys", {"keys": ["Hyper"]}),
@@ -119,7 +120,7 @@ async def test_expired_session_reauthenticates_before_input(comet):
     comet.tokens.clear()
     await call(comet, "type_text", text="two")
     assert comet.logins == 2
-    assert [e for kind, e in comet.events if kind == "print"] == ["one\n", "two"]
+    assert [e for kind, e in comet.events if kind == "print"] == ["one", "\n", "two"]
 
 
 async def test_type_text_uses_configured_layout_without_fallback(comet):
@@ -144,7 +145,13 @@ async def test_type_text_uses_configured_layout_without_fallback(comet):
     ]
 
 
-async def test_long_text_allows_time_for_modifier_changes(comet, monkeypatch):
+async def test_one_call_can_use_another_layout_without_changing_the_default(comet):
+    await call(comet, "type_text", text="az12", keymap="fr")
+    await call(comet, "type_text", text="q")
+    assert [query["keymap"] for query in comet.print_queries] == ["fr", "en-us"]
+
+
+async def test_long_text_sends_small_batches_and_separate_enters(comet, monkeypatch):
     from comet_kvm.client import Comet
 
     posts = []
@@ -157,12 +164,12 @@ async def test_long_text_allows_time_for_modifier_changes(comet, monkeypatch):
 
     request = Comet.request
     monkeypatch.setattr(Comet, "request", record)
-    text = "aA" * 512
+    text = "aA" * 510 + "\n\n\tZ"
     await call(comet, "type_text", text=text)
-    [post] = posts
-    assert post["data"] == text.encode()
-    # At 30 ms per key event, even Shift + down + up exceeds a minute.
-    assert post["timeout"].total > 3 * 0.03 * len(text)
+    batches = [post["data"] for post in posts]
+    assert b"".join(batches) == text.encode()
+    assert all(1 <= len(batch) <= 8 for batch in batches)
+    assert batches[-3:] == [b"\n", b"\n", b"\tZ"]
 
 
 async def test_relative_mouse_switches_output_first(comet):
@@ -261,17 +268,16 @@ async def test_two_agents_typing_at_once_never_mix_keys(comet, tmp_path):
 
 
 async def test_another_agent_waits_for_quiet_while_the_same_one_continues(
-    comet, monkeypatch
+    comet, other_agent, monkeypatch
 ):
     await call(comet, "type_text", text="one")
     await call(comet, "press_keys", keys=["Enter"])
-    monkeypatch.setenv("COMET_KVM_AGENT", "other")
-    with pytest.raises(ToolError, match=r"Another agent \(tester\)"):
-        await call(comet, "press_atx", button="power")
-    [content] = await call(comet, "screenshot")
+    with pytest.raises(ToolError, match="Another agent"):
+        await other_agent.call_tool("press_atx", {"comet": "lab", "button": "power"})
+    [content] = await other_agent.call_tool("screenshot", {"comet": "lab"})
     assert content.type == "image"
     monkeypatch.setattr(turn, "QUIET", 0)
-    await call(comet, "type_text", text="two")
+    await other_agent.call_tool("type_text", {"comet": "lab", "text": "two"})
     assert comet.received == "onetwo" and comet.atx_posts == 0
 
 
@@ -314,7 +320,7 @@ async def test_call_writes_a_screenshot_and_reports_a_refusal(comet, tmp_path):
         "press_keys",
         '{"comet": "lab", "keys": ["Enter"]}',
     )
-    assert code == 1 and "Another agent (tester)" in error
+    assert code == 1 and "Another agent" in error
     assert [kind for kind, _ in comet.events] == ["print"]
 
 

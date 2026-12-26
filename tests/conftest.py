@@ -128,7 +128,8 @@ def anyio_backend():
 @pytest.fixture(autouse=True)
 def agent(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setenv("COMET_KVM_AGENT", "tester")
+    for key in ("COMET_KVM_AGENT", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"):
+        monkeypatch.delenv(key, raising=False)
 
 
 @pytest.fixture
@@ -143,3 +144,10 @@ async def comet():
     async with fake.mcp.settings.lifespan(fake.mcp):  # Closes sessions like shutdown.
         yield fake
     await server.close()
+
+
+@pytest.fixture
+async def other_agent(comet):
+    other = build_server(Configuration.model_validate(comet.config))
+    async with other.settings.lifespan(other):
+        yield other

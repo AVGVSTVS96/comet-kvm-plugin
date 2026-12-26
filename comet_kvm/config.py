@@ -6,6 +6,7 @@ import os
 import re
 import ssl
 from pathlib import Path
+from typing import Annotated
 
 import aiohttp
 from aiohttp.helpers import is_ip_address
@@ -21,6 +22,9 @@ from yarl import URL
 
 from . import CometError
 
+# Comet keymaps are firmware filenames, including bepo and en-us-altgr-intl.
+Keymap = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]*$")]
+
 
 class Endpoint(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
@@ -31,8 +35,7 @@ class Endpoint(BaseModel):
     password_command: list[str] | None = Field(default=None, min_length=1)
     ca_file: str | None = Field(default=None, min_length=1)
     cert_sha256: str | None = None
-    # These are firmware filenames (e.g. bepo, en-us-altgr-intl), not locales.
-    keymap: str = Field(default="en-us", pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]*$")
+    keymap: Keymap = "en-us"
 
     @model_validator(mode="after")
     def validate_endpoint(self):

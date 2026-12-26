@@ -17,7 +17,8 @@ from pydantic import Field
 
 from . import CometError
 from .client import Comet
-from .config import load_config
+from .config import Keymap, load_config
+from .turn import agent
 
 READ = ToolAnnotations(
     readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True
@@ -71,6 +72,7 @@ MODIFIERS = {
 
 def build_server(config=None, *, config_path=None):
     clients = None
+    owner = agent()
 
     def configured():
         # Allow discovery before setup. Once loaded, keep names bound to the
@@ -78,7 +80,10 @@ def build_server(config=None, *, config_path=None):
         nonlocal clients
         if clients is None:
             endpoints = (config or load_config(config_path)).comets
-            clients = {name: Comet(endpoint) for name, endpoint in endpoints.items()}
+            clients = {
+                name: Comet(endpoint, owner=owner)
+                for name, endpoint in endpoints.items()
+            }
         return clients
 
     @asynccontextmanager
@@ -124,18 +129,20 @@ def build_server(config=None, *, config_path=None):
 
     @mcp.tool(annotations=WRITE)
     async def type_text(
-        comet: str, text: Annotated[str, Field(min_length=1, max_length=1024)]
+        comet: str,
+        text: Annotated[str, Field(min_length=1, max_length=1024)],
+        keymap: Keymap | None = None,
     ) -> str:
-        """Type via the Comet's configured keymap (default en-us). The remote layout must match.
-        Accepts printable ASCII, tab, and newline (which presses Enter). Does not append Enter.
-        Unsupported characters are rejected before any input. This is typing, not clipboard paste.
+        """Type printable ASCII, tab, and newline (Enter). Does not append Enter.
+        Match the current screen's layout. Set keymap to override this Comet's default for one call.
+        After cancellation a short batch may still arrive. Check the screen before continuing.
         """
         if any(not (32 <= ord(c) <= 126 or c in "\t\n") for c in text):
             raise ValueError(
                 "Only printable ASCII, tab, and newline are supported; no input sent"
             )
         async with target(comet).operation(mutation=True) as client:
-            await client.type_text(text)
+            await client.type_text(text, keymap)
         return "Text sent once; observe the remote result."
 
     @mcp.tool(annotations=WRITE)
@@ -209,10 +216,7 @@ def build_server(config=None, *, config_path=None):
         Remote OS natural-scrolling preferences determine actual content movement.
         """
         async with target(comet).operation(mutation=True) as client:
-            await client.send(
-                "mouse_wheel", {"delta": {"x": dx, "y": dy}, "squash": False}
-            )
-            await client.fence()
+            await client.scroll(dx, dy)
         return "Scroll sent."
 
     @mcp.tool(annotations=READ)
