@@ -34,17 +34,57 @@ codex plugin marketplace add AVGVSTVS96/comet-kvm-plugin
 codex plugin add comet-kvm@comet-kvm
 ```
 
+**Already installed?** Run `codex plugin marketplace upgrade comet-kvm` in
+Codex. For Claude Code, run `claude plugin marketplace update comet-kvm` then
+`claude plugin update comet-kvm@comet-kvm`. Restart the client. Shell users
+upgrading from 0.2.0 need [one new flag](#shell-and-other-mcp-clients).
+
 ## Get a picture
 
-Create `~/.config/comet-kvm/config.json` on the agent host. This
-[example](config.example.json) reads the **Comet password** from an existing
-macOS Keychain item with service `comet-kvm` and account `admin`.
+Use a trusted LAN for setup. If in doubt, put just your computer and the
+Comet on a private router. [Find the Comet’s IP in the router](https://docs.gl-inet.com/kvm/en/user_guide/gl-rm1/quick_setup_guide/#local-access),
+open that address over HTTPS and set the **Comet admin password** on first use.
+
+### HTTPS
+
+**Factory certificate?** The plugin won’t inherit your browser’s exception.
+Before the first screenshot, get the fingerprint of the
+[certificate on the Comet](https://github.com/gl-inet/glkvm/blob/3e8dd23c4bd638a4650433664cc3b0f3b4d29395/kvmd/apps/kvmd/api/system.py#L79-L83).
+Run this in [Toolbox → Terminal → Access](https://docs.gl-inet.com/kvm/en/user_guide/gl-rm1/console_guide/#terminal)
+or a verified SSH session to the Comet.
+
+```sh
+openssl x509 -in /etc/kvmd/user/ssl/server.crt -noout -fingerprint -sha256
+```
+
+Copy the 32 hex bytes after `=` into `cert_sha256` below. Colons are optional.
+Only pin a certificate unique to this Comet. The exact match replaces chain,
+hostname and date checks. Verify any replacement on the Comet before changing
+the pin.
+
+If you [installed a trusted certificate](https://docs.gl-inet.com/kvm/en/faq/privacy_error_from_your_browser/#can-i-use-my-own-certificate),
+[omit the pin](config.example.json) and use the certificate’s hostname in
+`url`. For a private CA, set `ca_file` to its PEM file. Plain HTTP exposes
+the session, credentials and input.
+
+### Configuration
+
+On macOS, save the Comet password in Keychain. Enter it when prompted.
+
+```sh
+security add-generic-password -s comet-kvm -a admin -w
+```
+
+Create `~/.config/comet-kvm/config.json` on the agent host. Paste the
+fingerprint and use the Comet’s IP if `glkvm.local` doesn’t resolve. On Linux,
+replace the Keychain command with your password helper or use `password` below.
 
 ```json
 {
   "comets": {
     "server": {
       "url": "https://glkvm.local",
+      "cert_sha256": "paste the Comet fingerprint here",
       "password_command": ["security", "find-generic-password", "-s", "comet-kvm", "-a", "admin", "-w"]
     }
   }
@@ -60,11 +100,11 @@ Each Comet needs a URL and one password source.
 | `password_command` | A program and arguments, run without a shell. It must print the password to stdout. |
 | `password` | An alternative to the helper. Protect the file with `chmod 600 ~/.config/comet-kvm/config.json`. |
 | `address` | A different host or IP to connect to. Keep the certificate’s DNS name in `url`. |
-| `ca_file` | Path to a private CA’s PEM file. |
-| `cert_sha256` | [Pin one certificate](#https) instead of using a CA. |
+| `ca_file` | Path to a private CA’s PEM file. Requires HTTPS. |
+| `cert_sha256` | [Pin one HTTPS certificate](#https). Omit `ca_file` when pinning. |
 | `keymap` | [Keyboard layout](#keyboard-layout) for typing. Defaults to `en-us`. |
 
-**Check the connection**
+### Check the connection
 
 1. Ask for `list_comets`. It should return `server` without connecting. Fix any
    configuration errors and try again.
@@ -72,31 +112,18 @@ Each Comet needs a URL and one password source.
    Anything on screen can enter the chat.
 3. Confirm the machine and focus before typing. A reset can lose unsaved work.
 
-Once loaded, names stay bound to their devices until you restart the MCP server.
-
-### HTTPS
-
-Default verification checks the certificate chain and hostname. If your Comet
-has a self-signed certificate, you can pin its **exact certificate** with
-`cert_sha256`. First verify independently that the certificate belongs to this
-Comet and is unique to it.
-
-```sh
-openssl x509 -in trusted-comet.pem -noout -fingerprint -sha256
-```
-
-Use the 32 hex bytes after `=`, with or without colons. Pinning replaces chain,
-hostname and date checks. Verify any replacement certificate before changing the pin.
-`ca_file` and `cert_sha256` are mutually exclusive and require HTTPS.
-Plain HTTP exposes the session, credentials and input on the network.
+After `list_comets` succeeds, restart the MCP server to pick up any edits,
+including a new pin. Until then, names stay bound to the original devices.
 
 ### Keyboard layout
 
-`type_text` sends printable ASCII, tabs and newlines through the Comet’s keymap.
-For French AZERTY, add `"keymap": "fr"` to the endpoint.
-Use a [layout installed on the Comet](https://github.com/gl-inet/glkvm/tree/cb29f689b9bd9830133943ec3c88564ea15b6fd7/contrib/keymaps)
-that matches the active screen. Disk unlock and the desktop can use different
-layouts. Test a harmless character first. `press_keys` sends physical key codes.
+`type_text` sends printable ASCII, tabs and newlines. For French AZERTY, set
+`"keymap": "fr"` on the Comet in your config. This changes the keystrokes used
+to type `az12`. Accented text such as `é` is still rejected before typing.
+
+If disk unlock and the desktop use different layouts, pass `keymap` to
+`type_text` for just that call. Pick a [layout installed on the Comet](https://github.com/gl-inet/glkvm/tree/cb29f689b9bd9830133943ec3c88564ea15b6fd7/contrib/keymaps)
+and test a harmless character first. `press_keys` sends physical key codes.
 
 ## Controls
 
@@ -111,19 +138,27 @@ Every hardware call names its Comet. See the [operating skill](skills/comet-kvm/
 
 ### How it works
 
-The server opens a session on first use and handles one call at a time per
-Comet. Different Comets can work in parallel. If the snapshot endpoint serves
-H.264 labeled as JPEG, PyAV decodes a fresh frame from the direct video stream.
+**Observe.** A screenshot tries the JPEG endpoint first. Some Comets return
+H.264 instead. For direct H.264 or H.265 video, the plugin requests a new
+keyframe and skips frames received before the server answers a ping. The
+protocol gives no exact image age. Allow time for changes to appear.
 
-**Check the result on screen.** The plugin never replays uncertain actions.
-It attempts to release keys and buttons even on cancellation. After a disconnect,
-check for stuck input.
+**Check interrupted input.** Text travels in batches of up to eight characters.
+Enter travels separately. Cancelling stops later batches, but a submitted batch
+can still arrive. The plugin attempts to release held keys and buttons and
+never replays uncertain actions.
 
-**Take turns.** For 60 seconds after a hardware action is attempted, other
-local agents can observe but can’t act. The guard requires a shared state
-directory and the same host and port in `url`. It cannot see a browser
-operator or another host. Set `COMET_KVM_AGENT` per agent. Otherwise the plugin
-uses the Claude Code session ID or the OS process session.
+**Take turns.** Calls to one Comet run one at a time. After attempted input
+or power, other local agents can observe but must wait 60 seconds to act.
+Agents sharing one MCP server share a turn. Separate processes can identify
+the same agent via `COMET_KVM_AGENT`, a Claude session ID or a Codex thread ID.
+If a process dies mid-action, even its own agent may have to wait.
+
+The guard only coordinates processes using the same host and port in `url`
+and the same state directory (`$XDG_STATE_HOME/comet-kvm`, default
+`~/.local/state/comet-kvm`). Some clients omit `XDG_STATE_HOME` when launching
+MCP. Match that environment in the shell. Coordinate separately with anyone
+using a browser or another host.
 
 ## Shell and other MCP clients
 
@@ -137,12 +172,29 @@ uv run --locked comet-kvm call list_comets
 uv run --locked comet-kvm call screenshot '{"comet":"server"}' --out screen.jpg
 ```
 
-For a remote login, verify the screen and focus first. Pipe a credential from
-your own helper to keep it out of chat and command arguments. `--stdin` removes
-one trailing newline. Any remaining newline presses Enter.
+**Upgrading from 0.2.0?** CLI input and power commands now require `--session`.
+A successful `screenshot` or `power_state` prints this flag and its value to
+stderr. To continue from MCP, ask for a screenshot with `for_cli: true`.
+Ordinary MCP calls need no flag.
+
+Inspect `screen.jpg` and confirm focus. Replace `VALUE` with the printed value.
+Reuse it for subsequent calls, including screenshots, to keep your turn.
 
 ```sh
-credential-helper | uv run --locked comet-kvm call type_text '{"comet":"server"}' --stdin text
+uv run --locked comet-kvm call type_text '{"comet":"server","text":"hello"}' --session VALUE
+uv run --locked comet-kvm call screenshot '{"comet":"server"}' --session VALUE --out after.jpg
+```
+
+The CLI reloads the config on each call and refuses a session if the named
+target or state directory changed. It cannot detect a swapped HDMI cable
+or a change in focus. Take another look after any change.
+
+For a masked login field, pipe a credential from your own helper to keep it
+out of chat and command arguments. `--stdin` removes one trailing newline.
+Any remaining newline presses Enter.
+
+```sh
+credential-helper | uv run --locked comet-kvm call type_text '{"comet":"server"}' --session VALUE --stdin text
 ```
 
 Other MCP clients can launch the server over stdio with the following settings.

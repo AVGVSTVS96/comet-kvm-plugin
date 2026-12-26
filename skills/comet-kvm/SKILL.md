@@ -16,11 +16,13 @@ to the Comet. Check the screen or the computer itself to see what happened.
 - Give the screen time to update after input or a reboot.
 - Prefer keyboard navigation for menus, dialogs, terminals, and firmware setup.
 - Establish input focus before typing. Newlines can submit a form and tabs can move focus.
-- Text entry uses the configured keyboard layout (default US). Chords use
-  physical key positions. Check the layout and Caps Lock with harmless text
-  before entering a secret. The boot screen and desktop may differ.
+- Match the current layout and Caps Lock with harmless text first. Override
+  `keymap` for a single `type_text` call if boot and desktop layouts differ.
+  Chords use physical key positions.
 - Keep credentials out of chat. For a masked field, enter without a newline
   and verify focus before pressing Enter. Some prompts give no visual feedback.
+- For a shell handoff, take a screenshot with `for_cli: true`. Pass its
+  `--session` to the CLI with the same Comet name. Recheck the target if refused.
 - If another agent holds the keyboard, observe while you coordinate a handoff.
 
 ## Mouse
@@ -50,6 +52,8 @@ to the Comet. Check the screen or the computer itself to see what happened.
   report keyboard offline even while input works.
 - After a disconnect, check for held keys or mouse buttons. The server attempts
   release, but it cannot confirm input state after a connection loss.
+- Cancelling typing can leave up to eight characters or an Enter in flight.
+  Wait for the screen to settle before sending anything else.
 - Never repeat a command or power press just because its response was lost.
 - If video stays blank or input fails only in BIOS, see
   [troubleshooting.md](troubleshooting.md) for verified causes and source links.

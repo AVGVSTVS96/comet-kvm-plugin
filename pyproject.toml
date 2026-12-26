@@ -1,6 +1,6 @@
 [project]
 name = "comet-kvm"
-version = "0.2.0"
+version = "0.3.0"
 description = "MCP server and CLI for the display, keyboard, mouse and ATX controls of a GL.iNet Comet KVM"
 readme = "README.md"
 requires-python = ">=3.11"

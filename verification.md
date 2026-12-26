@@ -17,9 +17,14 @@ stdio, verified HTTPS and a Comet password from Keychain.
 
 This established pre-OS disk unlock. **BIOS setup entry was never confirmed.**
 Results may differ with another model, firmware, keyboard layout or video mode.
-The tests below do not extend hardware coverage to those combinations.
 
-## Local verification for 0.2.0
+On December 26, 2026, we checked **0.3.0** on an RM10 without sending input
+or pressing a power button. We authenticated with a private CA, read ATX
+status, then pinned the verified leaf certificate and captured a 640 × 268
+JPEG through direct video. The Comet listed `fr`, `bepo`, `en-us` and
+`en-us-altgr-intl`. Physical typing on those layouts remains unverified.
+
+## Local verification for 0.3.0
 
 Run `uv run --locked --group dev pytest` from a clone. The suite uses temporary
 configuration and a loopback Comet. It needs no credentials or physical device.
@@ -29,19 +34,24 @@ configuration and a loopback Comet. It needs no credentials or physical device.
 - [TLS](tests/test_tls.py) checks CA and hostname verification, address overrides
   and redirects. An expired `localhost` certificate at another hostname works
   with its exact pin. A wrong pin must result in zero login requests.
-- [Capture](tests/test_capture.py) serves H.264 with a JPEG label, then sends an
-  old red frame and a fresh green frame. The returned JPEG must be green.
-- [Input](tests/test_tools.py) checks per-device keymap selection, cancellation,
-  failed releases and lost power acknowledgements. It verifies the request sent
-  to the Comet. It cannot establish which characters a particular OS will print.
-- [Coordination](tests/test_turn.py) distinguishes a refused action from a lost
-  reply. Only the latter reserves the local turn.
+- [Capture](tests/test_capture.py) serves H.264 with a JPEG label, delays a
+  burst of old frames and checks both changing and static screens. A single
+  cached frame followed by silence must fail.
+- [Input](tests/test_tools.py) covers one-call layout overrides, failed
+  releases and lost power acknowledgements. [Cancellation](tests/test_typing.py)
+  keeps the simulated keyboard typing after disconnect. Later batches and
+  Enter must stay unsent, and a cancelled chord must release its modifiers.
+- [Channels](tests/test_channels.py) checks that a screenshot waits for a
+  held key before starting video. [Turns](tests/test_turn.py) covers refused
+  actions, abandoned writes and recovery after the quiet period.
+- [Shell handoff](tests/test_session.py) passes an observation from stdio MCP
+  to a separate CLI process. If the name points elsewhere, the replacement
+  Comet must receive zero login requests.
 - [Validation](tests/test_validation.py) checks that unexpected arguments fail
   before connecting and that errors omit the supplied text.
 
-We tested fresh installs and upgrades from 0.1.0 in temporary macOS profiles
+We tested fresh installs and upgrades from 0.2.0 in temporary macOS profiles
 for Claude Code and Codex. All four installed servers exposed nine tools,
-captured a JPEG over pinned HTTPS and sent `keymap=fr` to the loopback Comet.
-Three of four concurrent first launches timed out while installing dependencies.
-They connected on retry. First launches run one at a time took 14–24 seconds.
-We sent no input or power commands to physical hardware for this update.
+captured a JPEG over pinned HTTPS, sent `keymap=fr` for one call and resumed
+with `en-us`. We also checked the handoff to the CLI and back. These tests
+used a loopback Comet.

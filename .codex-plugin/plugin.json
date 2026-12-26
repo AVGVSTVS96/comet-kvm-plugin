@@ -1,6 +1,6 @@
 {
   "name": "comet-kvm",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "See the screen and use the keyboard, mouse and ATX buttons through a GL.iNet Comet, even when SSH is down.",
   "author": {
     "name": "Bassim Shahidy"

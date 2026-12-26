@@ -1,9 +1,9 @@
 # When observation or input fails
 
-**Video:** Distinguish no HDMI signal from a failed capture transport. The server
-keeps a streaming session open and decodes direct video when the snapshot
-endpoint returns mislabeled H.264. This was reproduced on an RM10 running
-V1.7.2 release1. A decoder is only image acquisition, not a vision model.
+**Video.** Distinguish no HDMI signal from a failed capture transport. The plugin
+starts streaming on demand and decodes direct video when the snapshot endpoint
+returns mislabeled H.264. This was reproduced on an RM10 running V1.7.2 release1.
+A cached frame alone cannot confirm the latest input. Retry observation.
 Do not change EDID, reboot the appliance, or update firmware as the first response
 to a capture error. A laptop may show firmware only on its internal display.
 
