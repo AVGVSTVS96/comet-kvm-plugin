@@ -3,10 +3,9 @@
 import asyncio
 import io
 import json
+from importlib import import_module
 
 import aiohttp
-import av
-from PIL import Image
 
 from . import CometError
 
@@ -22,6 +21,10 @@ def jpeg(image, max_width):
 
 
 async def capture(http, url, max_width, *, start_stream):
+    # On a cold install, loading native libraries can outlast MCP discovery
+    # or delay a key release on another Comet. Load them off the event loop.
+    image_module = await asyncio.to_thread(import_module, "PIL.Image")
+
     # Some Comet firmware returns H.264 bytes with an image/jpeg content type.
     # Inspect bytes, then use the same direct video endpoint as the web console.
     for delay in (0, 0.15, 0.3, 0.6, 1.2):
@@ -39,9 +42,11 @@ async def capture(http, url, max_width, *, start_stream):
                 raise CometError(f"Screenshot returned HTTP {response.status}")
             data = await response.read()
             if data.startswith(b"\xff\xd8\xff"):
-                with Image.open(io.BytesIO(data)) as image:
+                with image_module.open(io.BytesIO(data)) as image:
                     return jpeg(image, max_width)
             break
+
+    av = await asyncio.to_thread(import_module, "av")
 
     if start_stream is not None:
         await start_stream()
