@@ -19,6 +19,7 @@ async def https_comet(tmp_path, request):
     ca = trustme.CA()
     if getattr(request, "param", None) == "expired-localhost":
         cert = ca.issue_cert(
+            "localhost",
             common_name="localhost",
             not_before=datetime(1970, 1, 1, tzinfo=UTC),
             not_after=datetime(1979, 12, 31, tzinfo=UTC),
