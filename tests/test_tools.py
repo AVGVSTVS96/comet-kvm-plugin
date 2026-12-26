@@ -5,6 +5,7 @@ import json
 import os
 import sys
 
+import aiohttp
 import pytest
 from mcp.server.fastmcp.exceptions import ToolError
 from PIL import Image
@@ -72,6 +73,41 @@ async def test_cancelled_hold_releases_every_key(comet):
         ("F4", False),
         ("AltLeft", False),
     ]
+
+
+async def test_one_failed_release_does_not_skip_the_modifiers(comet, monkeypatch):
+    send = aiohttp.ClientWebSocketResponse.send_json
+
+    async def fail_key_up(ws, message):
+        event = message["event"]
+        if event.get("key") == "KeyC" and not event["state"]:
+            raise TimeoutError
+        await send(ws, message)
+
+    monkeypatch.setattr(aiohttp.ClientWebSocketResponse, "send_json", fail_key_up)
+    with pytest.raises(ToolError, match="release.*observe before retrying"):
+        await call(comet, "press_keys", keys=["ControlLeft", "ShiftLeft", "KeyC"])
+    assert [(e["key"], e["state"]) for _, e in comet.events] == [
+        ("ControlLeft", True),
+        ("ShiftLeft", True),
+        ("KeyC", True),
+        ("ShiftLeft", False),
+        ("ControlLeft", False),
+    ]
+
+
+async def test_failed_button_release_stops_double_click(comet, monkeypatch):
+    send = aiohttp.ClientWebSocketResponse.send_json
+
+    async def fail_button_up(ws, message):
+        if message["event_type"] == "mouse_button" and not message["event"]["state"]:
+            raise ConnectionResetError
+        await send(ws, message)
+
+    monkeypatch.setattr(aiohttp.ClientWebSocketResponse, "send_json", fail_button_up)
+    with pytest.raises(ToolError, match="release.*observe before retrying"):
+        await call(comet, "click_mouse", count=2)
+    assert comet.events == [("mouse_button", {"button": "left", "state": True})]
 
 
 async def test_expired_session_reauthenticates_before_input(comet):

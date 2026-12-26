@@ -99,7 +99,7 @@ def build_server(config=None, *, config_path=None):
             "List configured Comets; explicitly name the intended Comet in every operation. "
             "Observe screenshots directly, act in small steps, then observe again. "
             "Input reaches the focused remote application; successful delivery is not proof of its effect. "
-            "Connection/authentication/video startup and input release are automatic. "
+            "The server attempts key and button release even on cancellation. "
             "An uncertain action is never automatically replayed. Power/reset may lose unsaved data."
         ),
     )
@@ -138,8 +138,7 @@ def build_server(config=None, *, config_path=None):
                 "Only printable ASCII, tab, and newline are supported; no input sent"
             )
         async with target(comet).operation(mutation=True) as client:
-            await client.request(
-                "POST",
+            await client.write(
                 "/api/hid/print",
                 params={
                     "limit": "0",
@@ -161,7 +160,7 @@ def build_server(config=None, *, config_path=None):
         Uses DOM codes: KeyA..KeyZ, Digit0..Digit9, F1..F12, ArrowUp/Down/Left/Right,
         Enter, Escape, Delete, Tab, Space, navigation/punctuation/numpad keys, and
         Control/Shift/Alt/Meta followed by Left or Right. A hold can cause OS auto-repeat.
-        All keys are released before return, including after interrupted input.
+        If disconnected, check for held keys before continuing.
         """
         if len(set(keys)) != len(keys) or any(
             key not in SPECIAL_KEYS | MODIFIERS
@@ -205,7 +204,7 @@ def build_server(config=None, *, config_path=None):
         button: Literal["left", "middle", "right"] = "left",
         count: Annotated[int, Field(ge=1, le=2)] = 1,
     ) -> str:
-        """Click at the current remote pointer location; count=2 double-clicks. Always releases the button."""
+        """Click at the current remote pointer location. Move first to target a position. Use count=2 to double-click."""
         async with target(comet).operation(mutation=True) as client:
             await client.click(button, count)
         return "Mouse click sent and released."
@@ -245,12 +244,18 @@ def build_server(config=None, *, config_path=None):
         async with target(comet).operation(mutation=True) as client:
             state = await client.request("GET", "/api/atx")
             if state.get("enabled") and not state.get("busy"):
-                await client.request(
-                    "POST", "/api/atx/click", params={"button": button}
-                )
+                await client.write("/api/atx/click", params={"button": button})
                 return "ATX button acknowledged once; observe power state and display."
-        # Raised outside the operation so it isn't reported as a possible partial action.
+        # A busy device still has a usable session.
         raise CometError("ATX unavailable or busy; no button pressed")
+
+    # FastMCP generates a Pydantic model per tool and caches its schema.
+    # Reject ignored options like dry_run and keep typed secrets out of errors.
+    for tool in mcp._tool_manager.list_tools():
+        model = tool.fn_metadata.arg_model
+        model.model_config.update(extra="forbid", hide_input_in_errors=True)
+        model.model_rebuild(force=True)
+        tool.parameters = model.model_json_schema(by_alias=True)
 
     return mcp
 

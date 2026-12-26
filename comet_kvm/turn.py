@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from time import time
 from urllib.parse import urlsplit
@@ -13,6 +14,11 @@ from . import CometError
 
 # Longer than an agent takes to observe the screen and decide its next input.
 QUIET = 60
+
+
+@dataclass
+class Turn:
+    attempted: bool = False
 
 
 def agent():
@@ -37,17 +43,18 @@ async def turn(url):
         file.seek(0)
         last = json.loads(file.read() or "{}")
         me = agent()
-        ago = round(time() - last.get("at", 0))
+        ago = int(time() - last.get("at", 0))
         if last.get("agent", me) != me and ago < QUIET:
             raise CometError(
-                f"Another agent ({last['agent']}) used this Comet's keyboard, mouse, or "
-                f"power {ago}s ago, and input from two agents mixes on the attached "
-                f"computer. No input sent: observe the screen, and act once it has been "
-                f"quiet for {QUIET}s or you have agreed who drives."
+                f"Another agent ({last['agent']}) attempted input or power on this Comet "
+                f"{ago}s ago. No input sent. Observe the screen and wait until the "
+                f"Comet has been quiet for {QUIET}s."
             )
+        current = Turn()
         try:
-            yield
+            yield current
         finally:
-            file.seek(0)
-            file.truncate()
-            json.dump({"agent": me, "at": time()}, file)
+            if current.attempted:
+                file.seek(0)
+                file.truncate()
+                json.dump({"agent": me, "at": time()}, file)

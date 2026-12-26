@@ -35,6 +35,7 @@ class Comet:
     def __init__(self, endpoint: Endpoint):
         self.endpoint = endpoint
         self.lock = asyncio.Lock()
+        self._turn = None
         self.ping_lock = asyncio.Lock()
         self.http = None
         self.ws = None
@@ -113,7 +114,19 @@ class Comet:
                 await self.ws.close()
                 return
 
+    def _mark_attempt(self):
+        # A lost response cannot tell us whether the hardware acted.
+        if self._turn is None:
+            raise RuntimeError("Hardware input requires a turn")
+        self._turn.attempted = True
+
+    async def write(self, path, **kwargs):
+        self._mark_attempt()
+        return await self.request("POST", path, **kwargs)
+
     async def send(self, kind, event):
+        if kind != "ping":
+            self._mark_attempt()
         await self.ws.send_json({"event_type": kind, "event": event})
 
     async def fence(self):
@@ -147,7 +160,9 @@ class Comet:
     @asynccontextmanager
     async def operation(self, *, mutation=False):
         # The turn is taken outside the try: a refused turn sent nothing.
-        async with self.lock, turn(self.endpoint.url) if mutation else nullcontext():
+        guard = turn(self.endpoint.url) if mutation else nullcontext()
+        async with self.lock, guard as current:
+            self._turn = current
             try:
                 if (
                     self.ws is None
@@ -171,12 +186,14 @@ class Comet:
                     if isinstance(error, CometError)
                     else type(error).__name__
                 )
-                suffix = (
-                    " Action may have partially completed; observe before retrying."
-                    if mutation
-                    else ""
-                )
-                raise CometError(detail + suffix) from None
+                if current is not None:
+                    if current.attempted:
+                        detail += " Action may have partially completed; observe before retrying."
+                    else:
+                        detail += " No hardware action sent."
+                raise CometError(detail) from None
+            finally:
+                self._turn = None
 
     async def screenshot(self, max_width):
         try:
@@ -187,22 +204,33 @@ class Comet:
                 "retry observation, then check power and HDMI signal."
             ) from None
 
+    async def _release(self, kind, events):
+        # Give every release a share of the cleanup window. A stalled key-up
+        # must not cost us the opportunity to release the modifiers.
+        complete = True
+        with anyio.CancelScope(shield=True):
+            for event in reversed(events):
+                try:
+                    async with asyncio.timeout(3 / len(events)):
+                        await self.send(kind, {**event, "state": False})
+                except (aiohttp.ClientError, OSError):
+                    complete = False
+                await asyncio.sleep(0.005)
+        return complete
+
     async def keys(self, keys, hold_ms):
-        pressed = []
+        releases = []
         try:
             for key in keys:
-                pressed.append(key)  # Track before sending: failures can be ambiguous.
+                # Track before sending: a failed press may still have landed.
+                releases.append({"key": key, "finish": True})
                 await self.send("key", {"key": key, "state": True, "finish": False})
                 await asyncio.sleep(0.005)
             await asyncio.sleep(hold_ms / 1000)
         finally:
-            with anyio.CancelScope(shield=True):
-                async with asyncio.timeout(3):
-                    for key in reversed(pressed):
-                        await self.send(
-                            "key", {"key": key, "state": False, "finish": True}
-                        )
-                        await asyncio.sleep(0.005)
+            released = await self._release("key", releases)
+        if not released:
+            raise CometError("Key release unconfirmed. Check for held keys.")
         await self.fence()
 
     async def move(self, x, y, mode):
@@ -212,9 +240,7 @@ class Comet:
         if mouse.get("outputs", {}).get("active") != output:
             if output not in mouse.get("outputs", {}).get("available", []):
                 raise CometError("Requested mouse mode is not supported by this Comet")
-            await self.request(
-                "POST", "/api/hid/set_params", params={"mouse_output": output}
-            )
+            await self.write("/api/hid/set_params", params={"mouse_output": output})
             for _ in range(20):
                 await asyncio.sleep(0.1)
                 state = await self.request("GET", "/api/hid")
@@ -244,10 +270,8 @@ class Comet:
                 await self.send("mouse_button", {"button": button, "state": True})
                 await asyncio.sleep(0.04)
             finally:
-                with anyio.CancelScope(shield=True):
-                    async with asyncio.timeout(3):
-                        await self.send(
-                            "mouse_button", {"button": button, "state": False}
-                        )
+                released = await self._release("mouse_button", [{"button": button}])
+            if not released:
+                raise CometError("Mouse button release unconfirmed.")
             await asyncio.sleep(0.05)
         await self.fence()
