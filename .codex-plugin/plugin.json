@@ -1,14 +1,14 @@
 {
   "name": "comet-kvm",
-  "version": "0.1.0",
-  "description": "Display, keyboard, mouse, and ATX access to named GL.iNet Comet KVMs.",
+  "version": "0.2.0",
+  "description": "See the screen and use the keyboard, mouse and ATX buttons through a GL.iNet Comet, even when SSH is down.",
   "author": {
     "name": "Bassim Shahidy"
   },
   "interface": {
     "displayName": "Comet KVM",
-    "shortDescription": "Operate computers through Comet KVM hardware.",
-    "longDescription": "Display, keyboard, mouse, and ATX access to named GL.iNet Comet KVMs.",
+    "shortDescription": "See the console when SSH stops answering.",
+    "longDescription": "Connect through a GL.iNet Comet to see where a computer stopped booting. Use its keyboard and mouse, or operate the power and reset buttons with a wired ATX accessory.",
     "developerName": "Bassim Shahidy",
     "category": "Developer Tools",
     "capabilities": [
@@ -16,7 +16,7 @@
       "Write"
     ],
     "defaultPrompt": [
-      "Use my Comet KVM to inspect the other computer."
+      "Use my Comet KVM to check what’s on screen. Don’t send any input."
     ]
   }
 }

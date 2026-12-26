@@ -1,5 +1,8 @@
 {
   "name": "comet-kvm",
+  "metadata": {
+    "description": "Physical console access for Claude Code through a GL.iNet Comet KVM."
+  },
   "owner": {
     "name": "Bassim Shahidy"
   },
@@ -7,7 +10,7 @@
     {
       "name": "comet-kvm",
       "source": "./",
-      "description": "Display, keyboard, mouse, and ATX access to named GL.iNet Comet KVMs."
+      "description": "See the screen and use the keyboard, mouse and ATX buttons through a GL.iNet Comet, even when SSH is down."
     }
   ]
 }

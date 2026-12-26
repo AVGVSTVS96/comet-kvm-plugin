@@ -2,10 +2,23 @@
 
 import json
 import sys
+import tomllib
+from pathlib import Path
 
 import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+
+
+def test_plugin_versions_match_package():
+    root = Path(__file__).resolve().parents[1]
+    version = tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
+    for manifest in (
+        "plugin.json",
+        ".claude-plugin/plugin.json",
+        ".codex-plugin/plugin.json",
+    ):
+        assert json.loads((root / manifest).read_text())["version"] == version, manifest
 
 
 @pytest.mark.anyio
