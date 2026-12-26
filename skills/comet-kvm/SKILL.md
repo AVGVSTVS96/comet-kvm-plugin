@@ -5,52 +5,51 @@ description: "Work on another computer through its own screen, keyboard, mouse a
 
 # Operating through Comet
 
-You have physical peripherals attached to another computer. The screen is your
-evidence; a successful input call only confirms delivery to the KVM.
+You are operating a physical computer. A successful input call confirms delivery
+to the Comet. Check the screen or the computer itself to see what happened.
 
 ## Observe and act
 
 - Discover configured Comets and name the intended endpoint on every operation.
 - Observe before typing, clicking, or deciding which boot state you are in.
 - Use short action sequences with a fresh screenshot at meaningful transitions.
-- Allow rendering/boot time; a frame immediately after input can lag its effect.
+- Give the screen time to update after input or a reboot.
 - Prefer keyboard navigation for menus, dialogs, terminals, and firmware setup.
-- Establish input focus before typing. Newlines submit; tabs change focus.
-- Text entry simulates a US keyboard. Check the remote layout and Caps Lock,
-  especially for passwords or punctuation. Unicode is not clipboard paste.
-- After an uncertain action, inspect the result before deciding what to repeat.
-- A masked field shows one mark per key: type a secret without its newline, count
-  the marks, then press Enter. A cleared field alone doesn't say the secret was wrong.
-- A refused input names another agent at this keyboard. Observe, and agree who
-  drives before either types.
+- Establish input focus before typing. Newlines can submit a form and tabs can move focus.
+- Text entry uses the configured keyboard layout (default US). Chords use
+  physical key positions. Check the layout and Caps Lock with harmless text
+  before entering a secret. The boot screen and desktop may differ.
+- Keep credentials out of chat. For a masked field, enter without a newline
+  and verify focus before pressing Enter. Some prompts give no visual feedback.
+- If another agent holds the keyboard, observe while you coordinate a handoff.
 
 ## Mouse
 
 - Absolute coordinates cover the captured display, independent of image size.
 - Prefer absolute positioning for desktops. Use short relative movements when
-  firmware ignores absolute input; observe the pointer before clicking.
+  firmware ignores absolute input. Observe the pointer before clicking.
 - Relative motion is affected by remote acceleration and does not map to pixels.
-- Mode switching is handled by movement calls; wait for the pointer to respond.
+- Movement calls switch modes. Wait for the pointer to respond.
 - Remote natural-scrolling settings can reverse the visible effect of a wheel.
 
 ## Boot and power
 
-- During POST, use short repeated setup/boot-menu key presses with observation;
-  do not assume a vendor's setup key or blindly navigate an unseen BIOS.
+- During POST, look for the setup or boot-menu key on screen. Use short
+  presses and watch for the menu. Avoid navigating an unseen BIOS.
 - A blank HDMI image can mean a boot transition, sleep, the wrong video output,
   or no signal. It does not establish power state or a crashed OS.
 - Read ATX state before a button action. Short power presses follow the target's
-  own behavior; long presses and reset can interrupt writes and lose data.
+  own behavior. Long presses and reset can interrupt writes and lose data.
 - Prefer an orderly OS shutdown when it is responsive. After a power action,
-  observe the state and display; acknowledgement does not mean boot completed.
-- ATX reports may disagree: compare the reported power field, LEDs, and video
-  rather than treating an individual LED as definitive.
+  check power state and the screen to see whether boot completed.
+- ATX reports may disagree. Compare the power field, LEDs, and video.
 
 ## Recovery
 
 - Check a harmless, reversible input before declaring HID broken. Some Comets
   report keyboard offline even while input works.
-- Connection recovery and key/button release belong to the server. Do not replay
-  a command or power press just because its response was lost.
-- Persistent missing video or BIOS-only input failure: load
+- After a disconnect, check for held keys or mouse buttons. The server attempts
+  release, but it cannot confirm input state after a connection loss.
+- Never repeat a command or power press just because its response was lost.
+- If video stays blank or input fails only in BIOS, see
   [troubleshooting.md](troubleshooting.md) for verified causes and source links.

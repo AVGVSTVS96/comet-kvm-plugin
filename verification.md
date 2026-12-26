@@ -1,66 +1,47 @@
-# Verification: September 17, 2026
+# What has been tested
 
-Live device: GL.iNet Comet Pro RM10, **V1.7.2 release1**. Tests used the real
-stdio MCP transport, verified HTTPS, and a password obtained from macOS Keychain.
-No credentials or attached-machine identity are bundled in this repository.
+## Physical Comet
 
-## Live results
+On September 17, 2026, the original integration ran against one **GL.iNet
+Comet Pro RM10, firmware 1.7.2 release1**, from macOS. The test used MCP over
+stdio, verified HTTPS and a Comet password from Keychain.
 
-| Capability | Evidence |
+| Operation | Observed result |
 | --- | --- |
-| MCP discovery | Initialization, server instructions, and all nine tool schemas returned successfully |
-| Authentication | Login, session reuse, logout, and reconnect worked against the real endpoint |
-| Display | Captured disk-unlock and desktop screens at 1600 and 2560 pixels wide |
-| Capture recovery | Snapshot returned H.264 mislabeled as JPEG; preview returned HTTP 500. Direct-video decoding produced valid JPEG images |
-| Text | A harmless character appeared in the unlock field; later a mixed-case/punctuation command ran in a terminal |
-| Keys | Backspace removed the test character; a modifier chord opened the terminal |
-| Secret entry | A saved credential was passed privately through type_text; the target reached its desktop |
-| Absolute mouse | Pointer position followed normalized coordinates |
-| Relative mouse | Switched output to usb_rel; observed pointer displacement; restored absolute mode afterward |
-| Click | Double-click visibly selected terminal text |
-| Scroll | Wheel input moved terminal scrollback to the earlier command and output |
-| ATX | Short power acknowledged, boot observed; reset acknowledged, subsequent unlock screen observed; long power acknowledged, power state changed to off |
-| Boot transition | One capture timed out during reboot; subsequent observation recovered without replaying input |
+| Start and log in | A short ATX press powered on the computer. Screenshots showed the disk-unlock prompt and, after a saved credential was typed, the desktop. |
+| Capture | The snapshot endpoint returned H.264 labeled as JPEG, and preview returned HTTP 500. Direct video yielded usable images at 1600 and 2560 pixels wide. One capture timed out during reboot. A later observation succeeded. |
+| Keyboard | A test character appeared in the unlock field and Backspace removed it. A chord opened a terminal where a mixed-case command with punctuation ran. |
+| Mouse | Absolute placement, relative motion, switching back to absolute, double-click selection and scrolling all had visible effects. |
+| Power | Reset led back to the unlock prompt. A long power press returned the computer to its original off state. The power field and LED reading sometimes disagreed. |
+| Session | Login, reuse, reconnect and logout worked. |
 
-The target was returned to its initial powered-off state. No firmware settings,
-firmware version, attached-machine configuration, or files were changed for the
-integration. Live checks ran a temporary terminal command and rebooted the host.
+This established pre-OS disk unlock. **BIOS setup entry was never confirmed.**
+Results may differ with another model, firmware, keyboard layout or video mode.
+The tests below do not extend hardware coverage to those combinations.
 
-## Local fault checks
+## Local verification for 0.2.0
 
-`uv run --group dev pytest` drives the real tools against a loopback fake Comet:
+Run `uv run --locked --group dev pytest` from a clone. The suite uses temporary
+configuration and a loopback Comet. It needs no credentials or physical device.
 
-- JPEG decode and aspect-preserving resize.
-- Modifier/key press and reverse release order, including finish=true.
-- Cancellation during a held chord releases the main key and modifier.
-- Expired authentication is re-established before the next input.
-- Relative movement switches the mouse output before sending deltas.
-- A dropped ATX response produces an uncertain-action error and exactly one POST.
-- A busy ATX presses nothing and is not reported as a partial action.
-- Unsupported text, invalid key codes/coordinates, and unknown targets are rejected
-  before any connection or input.
-- Configuration errors name the field without echoing its value.
+- [Setup](tests/test_setup.py) exercises the stdio handshake before configuration,
+  correction without a restart and stable target names after loading.
+- [TLS](tests/test_tls.py) checks CA and hostname verification, address overrides
+  and redirects. An expired `localhost` certificate at another hostname works
+  with its exact pin. A wrong pin must result in zero login requests.
+- [Capture](tests/test_capture.py) serves H.264 with a JPEG label, then sends an
+  old red frame and a fresh green frame. The returned JPEG must be green.
+- [Input](tests/test_tools.py) checks per-device keymap selection, cancellation,
+  failed releases and lost power acknowledgements. It verifies the request sent
+  to the Comet. It cannot establish which characters a particular OS will print.
+- [Coordination](tests/test_turn.py) distinguishes a refused action from a lost
+  reply. Only the latter reserves the local turn.
+- [Validation](tests/test_validation.py) checks that unexpected arguments fail
+  before connecting and that errors omit the supplied text.
 
-Ruff lint and Python compilation passed. Codex's plugin validator, Claude Code's
-native plugin validator, the skill validator, and both portable JSON schemas
-passed. Codex's app server recognized the installed plugin, shared skill, and
-MCP server. The production launch command was exercised from an unrelated cwd.
-
-Claude Code was subsequently registered persistently through
-`~/.claude/skills/comet-kvm`, pointing to the shared repository. Its native CLI
-listed `comet-kvm@skills-dir` as enabled in user scope, discovered the shared
-skill and MCP server, and reported the MCP server connected from `/tmp` without
-passing `--plugin-dir`.
-
-## Limits
-
-- Only one physical Comet was available; multi-device isolation was checked with
-  simulated endpoints, not two physical units.
-- BIOS setup entry was not confirmed. Input at the pre-OS disk-unlock screen
-  was confirmed; firmware-specific USB enumeration remains a hardware concern.
-- No qualification on newer Comet firmware, other models, H.265 mode, non-US
-  layouts, or Windows/Linux client hosts is claimed.
-- Native manifests were validated for both clients. No second autonomous model
-  session was launched to qualify skill selection or end-to-end agent behavior.
-- Real network loss cannot guarantee immediate USB release; cleanup is attempted
-  and the Comet clears input when it detects WebSocket disconnect.
+We tested fresh installs and upgrades from 0.1.0 in temporary macOS profiles
+for Claude Code and Codex. All four installed servers exposed nine tools,
+captured a JPEG over pinned HTTPS and sent `keymap=fr` to the loopback Comet.
+Three of four concurrent first launches timed out while installing dependencies.
+They connected on retry. First launches run one at a time took 14–24 seconds.
+We sent no input or power commands to physical hardware for this update.
