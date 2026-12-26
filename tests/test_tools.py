@@ -11,7 +11,8 @@ from mcp.server.fastmcp.exceptions import ToolError
 from PIL import Image
 
 from comet_kvm import turn
-from comet_kvm.config import load_config
+from comet_kvm.config import Configuration, load_config
+from comet_kvm.server import build_server
 
 pytestmark = pytest.mark.anyio
 
@@ -29,6 +30,8 @@ async def call(fake, tool, **arguments):
         ("press_keys", {"keys": ["Hyper"]}),
         ("move_mouse", {"x": 1.5, "y": 0.5}),
         ("move_mouse", {"x": 0.5, "y": 3, "mode": "relative"}),
+        ("move_mouse", {"x": False, "y": True}),
+        ("click_mouse", {"count": True}),
         ("screenshot", {"comet": "missing"}),
     ],
 )
@@ -63,8 +66,9 @@ async def test_cancelled_hold_releases_every_key(comet):
     task = asyncio.create_task(
         call(comet, "press_keys", keys=["AltLeft", "F4"], hold_ms=2000)
     )
-    while len(comet.events) < 2:
-        await asyncio.sleep(0.01)
+    async with asyncio.timeout(5):
+        while len(comet.events) < 2:
+            await asyncio.sleep(0.01)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -116,6 +120,49 @@ async def test_expired_session_reauthenticates_before_input(comet):
     await call(comet, "type_text", text="two")
     assert comet.logins == 2
     assert [e for kind, e in comet.events if kind == "print"] == ["one\n", "two"]
+
+
+async def test_type_text_uses_configured_layout_without_fallback(comet):
+    lab = comet.config["comets"]["lab"]
+    layouts = ["fr", "bepo", "en-us-altgr-intl", "missing"]
+    mcp = build_server(
+        Configuration(
+            comets={
+                "default": lab,
+                **{name: {**lab, "keymap": name} for name in layouts},
+            }
+        )
+    )
+    async with mcp.settings.lifespan(mcp):
+        for name in ["default", *layouts[:-1]]:
+            await mcp.call_tool("type_text", {"comet": name, "text": "a1"})
+        with pytest.raises(ToolError, match="400"):
+            await mcp.call_tool("type_text", {"comet": "missing", "text": "z"})
+    assert comet.received == "a1" * 4
+    assert comet.print_queries == [
+        {"limit": "0", "keymap": name, "slow": "true"} for name in ["en-us", *layouts]
+    ]
+
+
+async def test_long_text_allows_time_for_modifier_changes(comet, monkeypatch):
+    from comet_kvm.client import Comet
+
+    posts = []
+
+    async def record(client, method, path, **kwargs):
+        if path == "/api/hid/print":
+            posts.append(kwargs)
+            return {}
+        return await request(client, method, path, **kwargs)
+
+    request = Comet.request
+    monkeypatch.setattr(Comet, "request", record)
+    text = "aA" * 512
+    await call(comet, "type_text", text=text)
+    [post] = posts
+    assert post["data"] == text.encode()
+    # At 30 ms per key event, even Shift + down + up exceeds a minute.
+    assert post["timeout"].total > 3 * 0.03 * len(text)
 
 
 async def test_relative_mouse_switches_output_first(comet):
@@ -171,7 +218,7 @@ async def run(comet, tmp_path, agent, *arguments, stdin=None):
         stderr=asyncio.subprocess.PIPE,
     )
     out, error = await process.communicate(stdin)
-    return process.returncode, out.decode() + error.decode()
+    return process.returncode, out.decode(), error.decode()
 
 
 TYPE = """
@@ -202,7 +249,8 @@ async def test_two_agents_typing_at_once_never_mix_keys(comet, tmp_path):
             | {"COMET_KVM_CONFIG": str(config), "COMET_KVM_AGENT": agent},
             stderr=asyncio.subprocess.PIPE,
         )
-        return (await process.communicate())[1].decode()
+        _, stderr = await process.communicate()
+        return stderr.decode() if process.returncode else ""
 
     first, second = "a" * 40, "b" * 40
     errors = await asyncio.gather(types("one", first), types("two", second))
@@ -228,7 +276,7 @@ async def test_another_agent_waits_for_quiet_while_the_same_one_continues(
 
 
 async def test_call_types_a_piped_secret_without_enter(comet, tmp_path):
-    code, out = await run(
+    code, out, error = await run(
         comet,
         tmp_path,
         "cli",
@@ -240,12 +288,12 @@ async def test_call_types_a_piped_secret_without_enter(comet, tmp_path):
         stdin=b"hunter2\n",
     )
     assert (code, comet.received) == (0, "hunter2")
-    assert "hunter2" not in out
+    assert "hunter2" not in out + error
 
 
 async def test_call_writes_a_screenshot_and_reports_a_refusal(comet, tmp_path):
     shot = tmp_path / "shot.jpg"
-    code, out = await run(
+    code, _, _ = await run(
         comet,
         tmp_path,
         "cli",
@@ -258,7 +306,7 @@ async def test_call_writes_a_screenshot_and_reports_a_refusal(comet, tmp_path):
     with Image.open(shot) as image:
         assert (code, image.format) == (0, "JPEG")
     await call(comet, "type_text", text="mine")
-    code, out = await run(
+    code, _, error = await run(
         comet,
         tmp_path,
         "cli",
@@ -266,7 +314,7 @@ async def test_call_writes_a_screenshot_and_reports_a_refusal(comet, tmp_path):
         "press_keys",
         '{"comet": "lab", "keys": ["Enter"]}',
     )
-    assert code == 1 and "Another agent (tester)" in out
+    assert code == 1 and "Another agent (tester)" in error
     assert [kind for kind, _ in comet.events] == ["print"]
 
 
@@ -278,7 +326,7 @@ async def test_address_reaches_a_comet_its_url_name_does_not_resolve_to(
         "127.0.0.1",
         lab["url"].replace("127.0.0.1", "comet.invalid"),
     )
-    code, out = await run(
+    code, out, _ = await run(
         comet, tmp_path, "cli", "call", "power_state", '{"comet": "lab"}'
     )
     assert code == 0 and json.loads(out) == comet.atx

@@ -23,6 +23,7 @@ class FakeComet:
         self.tokens = set()
         self.events = []
         self.received = ""
+        self.print_queries = []
         self.atx = {"enabled": True, "busy": False, "leds": {"power": False}}
         self.atx_posts = 0
         self.drop_atx = False
@@ -100,6 +101,9 @@ class FakeComet:
         return ok()
 
     async def print(self, request):
+        self.print_queries.append(dict(request.query))
+        if request.query.get("keymap") == "missing":
+            return web.Response(status=400)
         text = await request.text()
         self.events.append(("print", text))
         # As kvmd does with slow=true: a pause before each key, no lock.

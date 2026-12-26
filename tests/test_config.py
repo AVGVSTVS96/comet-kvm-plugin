@@ -42,6 +42,11 @@ def test_direct_connections_and_hostname_overrides(url, address):
     assert endpoint.address == address
 
 
+def test_equivalent_origins_share_one_input_turn():
+    endpoint = Endpoint(url="https://Comet.Local:443/", password="secret")
+    assert endpoint.url == "https://comet.local"
+
+
 @pytest.mark.parametrize("address", ["", " ", "https://other.invalid", "host:443"])
 def test_address_must_be_a_bare_host(address):
     with pytest.raises(ValueError, match="address must") as error:
@@ -67,3 +72,25 @@ def test_invalid_origin_errors_hide_values(url):
         Endpoint(url=url, password="secret")
     assert "private" not in str(error.value)
     assert "secret" not in str(error.value)
+
+
+@pytest.mark.parametrize("option", [{"cert_sha256": "ab" * 32}, {"ca_file": "ca.crt"}])
+def test_plain_http_does_not_silently_ignore_trust_settings(option):
+    with pytest.raises(ValueError, match="HTTPS"):
+        Endpoint(url="http://lab.invalid", password="secret", **option)
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        {"cert_sha256": "ab" * 32, "ca_file": "ca.crt"},
+        {"cert_sha256": "ab" * 31},
+        {"cert_sha256": "ab:" + "ab" * 31},
+        {"cert_sha256": "xy" * 32},
+        {"keymap": "../en-us"},
+        {"keymap": ""},
+    ],
+)
+def test_invalid_trust_or_keymap(option):
+    with pytest.raises(ValueError):
+        Endpoint(url="https://lab.invalid", password="secret", **option)

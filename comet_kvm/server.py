@@ -93,14 +93,11 @@ def build_server(config=None, *, config_path=None):
         "comet-kvm",
         lifespan=lifespan,
         instructions=(
-            "GL.iNet Comet is a physical HDMI/USB KVM: observe a computer's display and send "
-            "keyboard/mouse input even in BIOS, boot menus, installers, or a failed OS. "
-            "An attached ATX accessory operates its physical power/reset buttons. "
-            "List configured Comets; explicitly name the intended Comet in every operation. "
-            "Observe screenshots directly, act in small steps, then observe again. "
-            "Input reaches the focused remote application; successful delivery is not proof of its effect. "
-            "The server attempts key and button release even on cancellation. "
-            "An uncertain action is never automatically replayed. Power/reset may lose unsaved data."
+            "A GL.iNet Comet connects to a physical computer's display, keyboard and mouse. "
+            "Use it when SSH fails or you need to see the boot or login screen. "
+            "List Comets and name the intended one on each call. Inspect the screen and "
+            "focus before input. Verify the effect after each action. "
+            "Never repeat uncertain input blindly. An ATX reset or forced shutdown can lose data."
         ),
     )
 
@@ -129,7 +126,7 @@ def build_server(config=None, *, config_path=None):
     async def type_text(
         comet: str, text: Annotated[str, Field(min_length=1, max_length=1024)]
     ) -> str:
-        """Type text via USB keyboard using the Comet's configured keymap; remote layout must match.
+        """Type via the Comet's configured keymap (default en-us). The remote layout must match.
         Accepts printable ASCII, tab, and newline (which presses Enter). Does not append Enter.
         Unsupported characters are rejected before any input. This is typing, not clipboard paste.
         """
@@ -138,16 +135,7 @@ def build_server(config=None, *, config_path=None):
                 "Only printable ASCII, tab, and newline are supported; no input sent"
             )
         async with target(comet).operation(mutation=True) as client:
-            await client.write(
-                "/api/hid/print",
-                params={
-                    "limit": "0",
-                    "keymap": client.endpoint.keymap,
-                    "slow": "true",
-                },
-                data=text.encode(),
-                headers={"Content-Type": "text/plain; charset=utf-8"},
-            )
+            await client.type_text(text)
         return "Text sent once; observe the remote result."
 
     @mcp.tool(annotations=WRITE)
@@ -204,7 +192,9 @@ def build_server(config=None, *, config_path=None):
         button: Literal["left", "middle", "right"] = "left",
         count: Annotated[int, Field(ge=1, le=2)] = 1,
     ) -> str:
-        """Click at the current remote pointer location. Move first to target a position. Use count=2 to double-click."""
+        """Click at the current pointer. Use move_mouse first to target a position.
+        Use count=2 to double-click.
+        """
         async with target(comet).operation(mutation=True) as client:
             await client.click(button, count)
         return "Mouse click sent and released."
@@ -250,10 +240,13 @@ def build_server(config=None, *, config_path=None):
         raise CometError("ATX unavailable or busy; no button pressed")
 
     # FastMCP generates a Pydantic model per tool and caches its schema.
-    # Reject ignored options like dry_run and keep typed secrets out of errors.
+    # Reject invented options like dry_run and booleans passed as coordinates.
+    # Hide values even when a missing field would echo the whole request.
     for tool in mcp._tool_manager.list_tools():
         model = tool.fn_metadata.arg_model
-        model.model_config.update(extra="forbid", hide_input_in_errors=True)
+        model.model_config.update(
+            extra="forbid", strict=True, hide_input_in_errors=True
+        )
         model.model_rebuild(force=True)
         tool.parameters = model.model_json_schema(by_alias=True)
 

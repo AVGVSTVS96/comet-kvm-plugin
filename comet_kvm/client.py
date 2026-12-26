@@ -16,6 +16,16 @@ from .config import Endpoint
 from .turn import turn
 
 
+async def _no_redirects(request, handler):
+    # The control and video WebSocket handshakes follow redirects by default.
+    # Keep both channels and all HTTP calls on the configured Comet.
+    response = await handler(request)
+    if 300 <= response.status < 400:
+        response.close()
+        raise CometError("Comet returned a redirect. Check the configured URL.")
+    return response
+
+
 class At(AbstractResolver):
     """Connect to another name or IP while TLS still verifies the URL's own name."""
 
@@ -44,7 +54,7 @@ class Comet:
 
     async def request(self, method, path, **kwargs):
         async with self.http.request(
-            method, self.endpoint.url + path, allow_redirects=False, **kwargs
+            method, self.endpoint.url + path, **kwargs
         ) as response:
             if response.status != 200:
                 raise CometError(f"Comet returned HTTP {response.status} for {path}")
@@ -61,6 +71,7 @@ class Comet:
                 resolver=At(self.endpoint.address) if self.endpoint.address else None,
             ),
             cookie_jar=aiohttp.DummyCookieJar(),
+            middlewares=(_no_redirects,),
             timeout=aiohttp.ClientTimeout(total=60, connect=10),
         )
         try:
@@ -181,11 +192,16 @@ class Comet:
                     await self.close()
                 if isinstance(error, asyncio.CancelledError):
                     raise
-                detail = (
-                    str(error)
-                    if isinstance(error, CometError)
-                    else type(error).__name__
-                )
+                if isinstance(error, aiohttp.ServerFingerprintMismatch):
+                    detail = "Comet certificate does not match cert_sha256. Verify the device before changing the pin."
+                elif isinstance(error, aiohttp.ClientConnectorCertificateError):
+                    detail = "Comet certificate rejected. Check the URL hostname and certificate trust."
+                else:
+                    detail = (
+                        str(error)
+                        if isinstance(error, CometError)
+                        else type(error).__name__
+                    )
                 if current is not None:
                     if current.attempted:
                         detail += " Action may have partially completed; observe before retrying."
@@ -203,6 +219,17 @@ class Comet:
                 "No display frame arrived in time. Video may be changing modes; "
                 "retry observation, then check power and HDMI signal."
             ) from None
+
+    async def type_text(self, text):
+        # Slow typing can take 30 ms per event. A character can toggle Shift
+        # and both AltGr modifiers in addition to its own key down and up.
+        await self.write(
+            "/api/hid/print",
+            params={"limit": "0", "keymap": self.endpoint.keymap, "slow": "true"},
+            data=text.encode(),
+            headers={"Content-Type": "text/plain; charset=utf-8"},
+            timeout=aiohttp.ClientTimeout(total=60 + 0.15 * len(text), connect=10),
+        )
 
     async def _release(self, kind, events):
         # Give every release a share of the cleanup window. A stalled key-up

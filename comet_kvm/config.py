@@ -29,12 +29,10 @@ class Endpoint(BaseModel):
     username: str = "admin"
     password: SecretStr | None = None
     password_command: list[str] | None = Field(default=None, min_length=1)
-    ca_file: str | None = None
-    # Pin a self-signed certificate by SHA-256 instead of CA/hostname/date checks.
-    cert_sha256: str | None = Field(
-        default=None, pattern=r"^([0-9A-Fa-f]{2}:?){31}[0-9A-Fa-f]{2}$"
-    )
-    keymap: str = Field(default="en-us", pattern=r"^[a-z]{2}(-[a-z]{2})?$")
+    ca_file: str | None = Field(default=None, min_length=1)
+    cert_sha256: str | None = None
+    # These are firmware filenames (e.g. bepo, en-us-altgr-intl), not locales.
+    keymap: str = Field(default="en-us", pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]*$")
 
     @model_validator(mode="after")
     def validate_endpoint(self):
@@ -47,7 +45,7 @@ class Endpoint(BaseModel):
             )
         try:
             origin = URL(self.url)
-            if not origin.raw_host or not origin.port:
+            if not origin.raw_host or origin.explicit_port == 0:
                 raise ValueError
         except ValueError:
             raise ValueError("url must be a valid HTTP(S) origin") from None
@@ -64,12 +62,24 @@ class Endpoint(BaseModel):
                 ) from None
         if (self.password is None) == (self.password_command is None):
             raise ValueError("provide exactly one of password or password_command")
-        if self.cert_sha256 and self.ca_file:
-            raise ValueError("provide at most one of ca_file or cert_sha256")
-        self.url = self.url.rstrip("/")
+        if origin.scheme != "https" and (self.cert_sha256 is not None or self.ca_file):
+            raise ValueError("ca_file and cert_sha256 require an HTTPS URL")
+        if self.cert_sha256 is not None:
+            if self.ca_file:
+                raise ValueError("provide at most one of ca_file or cert_sha256")
+            if not re.fullmatch(
+                r"[0-9a-f]{64}|(?:[0-9a-f]{2}:){31}[0-9a-f]{2}",
+                self.cert_sha256,
+                re.IGNORECASE,
+            ):
+                raise ValueError(
+                    "cert_sha256 must be 32 hex bytes, either contiguous or colon-separated"
+                )
+        # Use the same normalized origin for connections and the input lock.
+        self.url = str(origin).rstrip("/")
         return self
 
-    def tls_context(self):
+    def tls_context(self) -> ssl.SSLContext | aiohttp.Fingerprint:
         if self.cert_sha256:
             return aiohttp.Fingerprint(bytes.fromhex(self.cert_sha256.replace(":", "")))
         return ssl.create_default_context(

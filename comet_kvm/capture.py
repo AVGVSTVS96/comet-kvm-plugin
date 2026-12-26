@@ -27,10 +27,7 @@ async def capture(http, url, max_width):
         await asyncio.sleep(delay)
         async with http.get(
             url + "/api/streamer/snapshot",
-            params={
-                "allow_offline": "true",
-            },
-            allow_redirects=False,
+            params={"allow_offline": "true"},
         ) as response:
             if response.status == 503:
                 continue
