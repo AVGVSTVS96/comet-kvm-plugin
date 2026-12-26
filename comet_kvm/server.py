@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import base64
+import hashlib
 import json
 import re
 import sys
@@ -18,7 +19,7 @@ from pydantic import Field
 from . import CometError
 from .client import Comet
 from .config import Keymap, load_config
-from .turn import agent
+from .turn import agent, record
 
 READ = ToolAnnotations(
     readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True
@@ -70,9 +71,29 @@ MODIFIERS = {
 }
 
 
-def build_server(config=None, *, config_path=None):
+def _session(name, client):
+    # A CLI call reloads the config. Bind it to the same named endpoint and
+    # owner as the observation. This is a mix-up check, not authentication.
+    endpoint = client.endpoint
+    target = json.dumps(
+        [
+            client.owner,
+            name,
+            endpoint.url,
+            endpoint.address,
+            endpoint.username,
+            endpoint.ca_file,
+            endpoint.cert_sha256,
+            endpoint.keymap,
+            str(record(endpoint.url).resolve()),
+        ]
+    )
+    return client.owner + "." + hashlib.sha256(target.encode()).hexdigest()[:16]
+
+
+def build_server(config=None, *, config_path=None, cli_session=None):
     clients = None
-    owner = agent()
+    owner = cli_session.split(".", 1)[0] if cli_session else agent()
 
     def configured():
         # Allow discovery before setup. Once loaded, keep names bound to the
@@ -106,10 +127,21 @@ def build_server(config=None, *, config_path=None):
         ),
     )
 
-    def target(comet):
+    def target(comet, *, read=False):
         client = configured().get(comet)
         if client is None:
             raise ValueError("Unknown Comet; use list_comets for configured names")
+        if cli_session is not None:
+            if not cli_session and not read:
+                raise ValueError(
+                    "CLI input and power actions need --session from a screenshot "
+                    "or power_state call. No action sent."
+                )
+            if cli_session and cli_session != _session(comet, client):
+                raise ValueError(
+                    "Session does not match this Comet or its local state directory. "
+                    "No action sent. Check the target and XDG_STATE_HOME, then take a new screenshot."
+                )
         return client
 
     @mcp.tool(annotations=READ)
@@ -117,15 +149,21 @@ def build_server(config=None, *, config_path=None):
         """List configured Comet names without connecting or exposing credentials."""
         return list(configured())
 
-    @mcp.tool(annotations=READ)
+    @mcp.tool(annotations=READ, structured_output=False)
     async def screenshot(
-        comet: str, max_width: Annotated[int, Field(ge=320, le=3840)] = 1600
-    ) -> Image:
+        comet: str,
+        max_width: Annotated[int, Field(ge=320, le=3840)] = 1600,
+        for_cli: bool = False,
+    ) -> Image | list[Image | str]:
         """Observe the HDMI display as a JPEG. Resize preserves aspect ratio; 3840 is useful for small text.
         A blank/no-signal picture does not establish whether the computer is powered off.
+        Set for_cli to include --session for a follow-up shell command on this Comet.
         """
-        async with target(comet).operation() as client:
-            return Image(data=await client.screenshot(max_width), format="jpeg")
+        async with target(comet, read=True).operation() as client:
+            image = Image(data=await client.screenshot(max_width), format="jpeg")
+        if for_cli or cli_session is not None:
+            return [image, "--session " + _session(comet, client)]
+        return image
 
     @mcp.tool(annotations=WRITE)
     async def type_text(
@@ -224,8 +262,11 @@ def build_server(config=None, *, config_path=None):
         """Read ATX availability, busy state, and motherboard power LED. Requires a wired ATX accessory.
         These signals do not establish OS health or successful boot.
         """
-        async with target(comet).operation() as client:
-            return await client.request("GET", "/api/atx")
+        async with target(comet, read=True).operation() as client:
+            state = await client.request("GET", "/api/atx")
+        if cli_session is not None:
+            print("--session", _session(comet, client), file=sys.stderr)
+        return state
 
     @mcp.tool(annotations=WRITE)
     async def press_atx(
@@ -258,6 +299,8 @@ def build_server(config=None, *, config_path=None):
 
 
 async def call(mcp, tool, arguments, out):
+    if tool == "screenshot" and not out:
+        return "Pass --out FILE to save the screenshot"
     async with mcp.settings.lifespan(mcp):  # Closes sessions like shutdown.
         try:
             result = await mcp.call_tool(tool, arguments)
@@ -265,11 +308,14 @@ async def call(mcp, tool, arguments, out):
             return str(error)
     for block in result[0] if isinstance(result, tuple) else result:
         if block.type == "text":
-            print(block.text)
+            print(block.text, file=sys.stderr if tool == "screenshot" else sys.stdout)
         elif not out:
             return "This tool returns an image; pass --out FILE"
         else:
-            Path(out).write_bytes(base64.b64decode(block.data))
+            try:
+                Path(out).write_bytes(base64.b64decode(block.data))
+            except OSError as error:
+                return f"Cannot save screenshot: {error.strerror}"
             print(f"Wrote {out}")
 
 
@@ -289,14 +335,21 @@ def main():
     once.add_argument(
         "--stdin",
         metavar="ARGUMENT",
-        help="Read this argument from standard input, keeping a secret out of argv; "
-        "one trailing newline is dropped, so a piped secret is typed without Enter",
+        help="Read one argument from stdin. One trailing newline is dropped. "
+        "For type_text, any remaining newline presses Enter.",
+    )
+    once.add_argument(
+        "--session",
+        default="",
+        help="Use the session printed by screenshot or power_state. Required for input and power actions.",
     )
     once.add_argument("--out", metavar="FILE", help="Write an image result here")
     args = parser.parse_args()
-    mcp = build_server(config_path=args.config)
     if args.command is None:
-        return mcp.run()
+        return build_server(config_path=args.config).run()
+    if args.session and not re.fullmatch(r"[0-9a-f]{16}\.[0-9a-f]{16}", args.session):
+        once.error("Use --session from a screenshot or power_state call")
+    mcp = build_server(config_path=args.config, cli_session=args.session)
     try:
         arguments = json.loads(args.arguments)
     except json.JSONDecodeError as error:

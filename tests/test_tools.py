@@ -282,6 +282,8 @@ async def test_another_agent_waits_for_quiet_while_the_same_one_continues(
 
 
 async def test_call_types_a_piped_secret_without_enter(comet, tmp_path):
+    image, session = await call(comet, "screenshot", for_cli=True)
+    assert image.type == "image" and session.text.startswith("--session ")
     code, out, error = await run(
         comet,
         tmp_path,
@@ -289,6 +291,7 @@ async def test_call_types_a_piped_secret_without_enter(comet, tmp_path):
         "call",
         "type_text",
         '{"comet": "lab"}',
+        *session.text.split(),
         "--stdin",
         "text",
         stdin=b"hunter2\n",
@@ -299,7 +302,7 @@ async def test_call_types_a_piped_secret_without_enter(comet, tmp_path):
 
 async def test_call_writes_a_screenshot_and_reports_a_refusal(comet, tmp_path):
     shot = tmp_path / "shot.jpg"
-    code, _, _ = await run(
+    code, _, session = await run(
         comet,
         tmp_path,
         "cli",
@@ -311,6 +314,7 @@ async def test_call_writes_a_screenshot_and_reports_a_refusal(comet, tmp_path):
     )
     with Image.open(shot) as image:
         assert (code, image.format) == (0, "JPEG")
+    assert session.startswith("--session ")
     await call(comet, "type_text", text="mine")
     code, _, error = await run(
         comet,
@@ -319,6 +323,7 @@ async def test_call_writes_a_screenshot_and_reports_a_refusal(comet, tmp_path):
         "call",
         "press_keys",
         '{"comet": "lab", "keys": ["Enter"]}',
+        *session.split(),
     )
     assert code == 1 and "Another agent" in error
     assert [kind for kind, _ in comet.events] == ["print"]
